@@ -12,7 +12,7 @@
 
 #pragma once
 #include "c4DocumentTypes.h"
-#include <cstdarg>
+#include <stdarg.h>
 
 #ifdef __cplusplus
 #    include <atomic>
