@@ -61,6 +61,18 @@ N_WAY_TEST_CASE_METHOD(C4Test, "Invalid docID", "[Document][C]") {
     c4log_warnOnErrors(true);
 }
 
+N_WAY_TEST_CASE_METHOD(C4Test, "Document upgraded content retains loaded revisions", "[Document][C]") {
+    createRev(kDocID, kRevID, kFleeceBody);
+    auto defaultColl = getCollection(db, kC4DefaultCollectionSpec);
+    c4::ref<C4Document> doc = REQUIRED(c4coll_getDoc(defaultColl, kDocID, true, kDocGetUpgraded, WITH_ERROR()));
+
+    // The full content is already loaded. Selecting a revision must not try to
+    // read the old sequence from disk after another write has replaced it.
+    createRev(kDocID, kRev2ID, kFleeceBody);
+    REQUIRE(c4doc_selectRevision(doc, kRevID, true, WITH_ERROR()));
+    CHECK(docBodyEquals(doc, kFleeceBody));
+}
+
 N_WAY_TEST_CASE_METHOD(C4Test, "FleeceDocs", "[Document][Fleece][C]") {
     importJSONLines(sFixturesDir + "names_100.json");
 }

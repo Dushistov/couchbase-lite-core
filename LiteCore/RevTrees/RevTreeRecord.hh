@@ -38,8 +38,8 @@ namespace litecore {
             Returns false if the record has been updated on disk. */
         bool read(ContentOption) MUST_USE_RESULT;
 
-        /** Returns false if the record was loaded metadata-only. Revision accessors will fail. */
-        [[nodiscard]] bool revsAvailable() const { return _contentLoaded == kEntireBody; }
+        /** Returns true if the full revision tree was loaded, including upgrade reads. */
+        [[nodiscard]] bool revsAvailable() const { return _contentLoaded >= kEntireBody; }
 
         [[nodiscard]] bool currentRevAvailable() const { return _contentLoaded >= kCurrentRevOnly; }
 
