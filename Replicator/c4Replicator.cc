@@ -31,7 +31,8 @@ using namespace litecore;
 static C4ReplicatorImpl* asInternal(const C4Replicator* repl) { return (C4ReplicatorImpl*)repl; }
 
 Retained<C4Replicator> C4Database::newReplicator(C4Address serverAddress, slice remoteDatabaseName,
-                                                 const C4ReplicatorParameters& params, slice logPrefix) {
+                                                 const C4ReplicatorParameters& params, slice logPrefix,
+                                                 const C4ReplicatorContextOwner* owner) {
     if ( !params.socketFactory ) {
         C4Replicator::validateRemote(serverAddress, remoteDatabaseName);
         if ( serverAddress.port == 4985 && serverAddress.hostname != "localhost"_sl ) {
@@ -40,7 +41,8 @@ Retained<C4Replicator> C4Database::newReplicator(C4Address serverAddress, slice 
                  "unreachable, but if opened, it would give anyone unlimited privileges.");
         }
     }
-    return new C4RemoteReplicator(this, params, serverAddress, remoteDatabaseName, logPrefix);
+    return new C4RemoteReplicator(this, params, serverAddress, remoteDatabaseName, logPrefix,
+                                  owner ? *owner : C4ReplicatorContextOwner{});
 }
 
 

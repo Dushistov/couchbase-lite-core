@@ -131,6 +131,7 @@ _c4dbobs_free
 _c4docobs_free
 
 _c4repl_new
+_c4repl_newWithContextOwner
 _c4repl_newWithSocket
 _c4repl_free
 _c4repl_start

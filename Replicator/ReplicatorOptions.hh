@@ -20,6 +20,7 @@
 #include "fleece/Expert.hh"  // for AllocedDict
 #include "NumConversion.hh"
 #include <unordered_map>
+#include <memory>
 
 namespace litecore::repl {
 
@@ -27,6 +28,30 @@ namespace litecore::repl {
 
     /** Replication configuration options */
     class Options final : public fleece::RefCounted {
+        struct ContextOwner {
+            explicit ContextOwner(C4ReplicatorContextOwner value) : hooks(value) { hooks.retain(hooks.context); }
+
+            ~ContextOwner() { hooks.release(hooks.context); }
+
+            ContextOwner(const ContextOwner&)            = delete;
+            ContextOwner& operator=(const ContextOwner&) = delete;
+            ContextOwner(ContextOwner&&)                 = delete;
+            ContextOwner& operator=(ContextOwner&&)      = delete;
+
+          private:
+            C4ReplicatorContextOwner hooks;
+        };
+
+        static std::shared_ptr<ContextOwner> retainContext(C4ReplicatorContextOwner owner) {
+            if ( bool(owner.retain) != bool(owner.release) )
+                throw error(error::LiteCore, error::InvalidParameter, "Both context owner hooks are required");
+            return owner.retain ? std::make_shared<ContextOwner>(owner) : nullptr;
+        }
+
+        // Declared first so contexts outlive all other configuration members.
+        // Use shared_ptr so, Options copies share this single acquired reference.
+        std::shared_ptr<ContextOwner> _contextOwner;
+
       public:
         //---- Public fields:
 
@@ -62,8 +87,9 @@ namespace litecore::repl {
             constructorCheck();
         }
 
-        explicit Options(C4ReplicatorParameters params)
-            : properties(params.optionsDictFleece)
+        explicit Options(C4ReplicatorParameters params, C4ReplicatorContextOwner owner = {})
+            : _contextOwner(retainContext(owner))
+            , properties(params.optionsDictFleece)
             , propertyEncryptor(params.propertyEncryptor)
             , propertyDecryptor(params.propertyDecryptor)
             , callbackContext(params.callbackContext) {
@@ -72,7 +98,8 @@ namespace litecore::repl {
         }
 
         Options(const Options& opt)  // copy ctor, required because std::atomic doesn't have one
-            : propertyEncryptor(opt.propertyEncryptor)
+            : _contextOwner(opt._contextOwner)
+            , propertyEncryptor(opt.propertyEncryptor)
             , propertyDecryptor(opt.propertyDecryptor)
             , callbackContext(opt.callbackContext)
             , properties(slice(opt.properties.data()))  // copy data, bc dtor wipes it

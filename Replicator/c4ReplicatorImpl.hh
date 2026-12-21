@@ -209,10 +209,11 @@ namespace litecore {
 
       protected:
         // base constructor
-        C4ReplicatorImpl(C4Database* db NONNULL, const C4ReplicatorParameters& params)
+        C4ReplicatorImpl(C4Database* db NONNULL, const C4ReplicatorParameters& params,
+                         C4ReplicatorContextOwner owner = {})
             : Logging(SyncLog)
             , _database(db)
-            , _options(new Options(params))
+            , _options(new Options(params, owner))
             , _onStatusChanged(params.onStatusChanged)
             , _onDocumentsEnded(params.onDocumentsEnded)
             , _onBlobProgress(params.onBlobProgress)
@@ -372,6 +373,8 @@ namespace litecore {
 
         // Replicator::Delegate method, notifying that document(s) have finished.
         void replicatorDocumentsEnded(Replicator* repl, const std::vector<Retained<ReplicatedRev>>& revs) override {
+            // Make sure options would be alive during execution of this function
+            RetainedConst<Options> options = _options;
             if ( repl != _replicator ) return;
 
             auto                                nRevs = revs.size();
@@ -385,18 +388,20 @@ namespace litecore {
                 if ( !docsEnded.empty() ) {
                     auto onDocsEnded = _onDocumentsEnded.load();
                     if ( onDocsEnded )
-                        onDocsEnded(this, pushing, docsEnded.size(), docsEnded.data(), _options->callbackContext);
+                        onDocsEnded(this, pushing, docsEnded.size(), docsEnded.data(), options->callbackContext);
                 }
             }
         }
 
         // Replicator::Delegate method, notifying of blob up/download progress.
         void replicatorBlobProgress(Replicator* repl, const Replicator::BlobProgress& p) override {
+            // Make sure options would be alive during execution of this function
+            RetainedConst<Options> options = _options;
             if ( repl != _replicator ) return;
             auto onBlob = _onBlobProgress.load();
             if ( onBlob )
                 onBlob(this, (p.dir == Dir::kPushing), p.collSpec, p.docID, p.docProperty, p.key, p.bytesCompleted,
-                       p.bytesTotal, p.error, _options->callbackContext);
+                       p.bytesTotal, p.error, options->callbackContext);
         }
 
         // ---- Responding to state changes
@@ -413,7 +418,9 @@ namespace litecore {
         // The mutex MUST NOT be locked, else if the `onStatusChanged` function calls back into me
         // I will deadlock!
         void notifyStateChanged() noexcept {
-            C4ReplicatorStatus status = this->getStatus();
+            // Make sure options would be alive during execution of this function
+            RetainedConst<Options> options = _options;
+            C4ReplicatorStatus     status  = this->getStatus();
 
             if ( willLog() ) {
                 double progress = 0.0;
@@ -430,7 +437,7 @@ namespace litecore {
             if ( !(status.error.code && status.level > kC4Offline) ) {
                 auto onStatusChanged = _onStatusChanged.load();
                 if ( onStatusChanged && status.level != kC4Stopping /* Don't notify about internal state */ )
-                    onStatusChanged(this, status, _options->callbackContext);
+                    onStatusChanged(this, status, options->callbackContext);
             }
         }
 

@@ -53,6 +53,16 @@ C4Replicator* c4repl_new(C4Database* db, C4Address serverAddress, C4String remot
 }
 
 
+C4Replicator* c4repl_newWithContextOwner(C4Database* db, C4Address serverAddress, C4String remoteDatabaseName,
+                                        C4ReplicatorParameters params, C4ReplicatorContextOwner owner,
+                                        C4String logPrefix, C4Error* outError) noexcept {
+    try {
+        return db->newReplicator(serverAddress, remoteDatabaseName, params, logPrefix, &owner).detach();
+    }
+    catchError(outError);
+    return nullptr;
+}
+
 #ifdef COUCHBASE_ENTERPRISE
 C4Replicator* c4repl_newLocal(C4Database* db, C4Database* otherLocalDB, C4ReplicatorParameters params,
                               C4String logPrefix, C4Error* outError) noexcept {

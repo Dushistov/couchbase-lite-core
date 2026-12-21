@@ -42,8 +42,8 @@ namespace litecore {
         static constexpr unsigned kDefaultMaxRetryDelay = 5 * 60;
 
         C4RemoteReplicator(C4Database* db NONNULL, const C4ReplicatorParameters& params, const C4Address& serverAddress,
-                           C4String remoteDatabaseName, slice logPrefix)
-            : C4ReplicatorImpl(db, params)
+                           C4String remoteDatabaseName, slice logPrefix, C4ReplicatorContextOwner owner = {})
+            : C4ReplicatorImpl(db, params, owner)
             , _url(effectiveURL(serverAddress, remoteDatabaseName))
             , _retryTimer([this] { retry(false); }) {
             std::string logName = "C4RemoteRepl";

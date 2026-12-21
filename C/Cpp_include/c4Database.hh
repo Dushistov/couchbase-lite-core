@@ -23,6 +23,7 @@
 #include <vector>
 
 struct C4ReplicatorParameters;
+struct C4ReplicatorContextOwner;
 
 C4_ASSUME_NONNULL_BEGIN
 
@@ -234,7 +235,8 @@ struct C4Database
     // Replicator:
 
     Retained<C4Replicator> newReplicator(C4Address serverAddress, slice remoteDatabaseName,
-                                         const C4ReplicatorParameters& params, slice logPrefix = {});
+                                         const C4ReplicatorParameters& params, slice logPrefix = {},
+                                         const C4ReplicatorContextOwner* C4NULLABLE owner = nullptr);
 
     Retained<C4Replicator> newIncomingReplicator(C4Socket* openSocket, const C4ReplicatorParameters& params,
                                                  slice logPrefix = {});

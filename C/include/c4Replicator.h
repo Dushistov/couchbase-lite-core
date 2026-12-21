@@ -55,6 +55,14 @@ NODISCARD CBL_CORE_API C4Replicator* c4repl_new(C4Database* db, C4Address remote
                                                 C4ReplicatorParameters params, C4String logPrefix,
                                                 C4Error* C4NULLABLE outError) C4API;
 
+/** Like c4repl_new, but with ownership of all callbacks context. See C4ReplicatorContextOwner. */
+NODISCARD CBL_CORE_API C4Replicator* c4repl_newWithContextOwner(C4Database* db, C4Address remoteAddress,
+                                                                C4String                 remoteDatabaseName,
+                                                                C4ReplicatorParameters   params,
+                                                                C4ReplicatorContextOwner owner, C4String logPrefix,
+                                                                C4Error* C4NULLABLE outError) C4API;
+
+
 #ifdef COUCHBASE_ENTERPRISE
 /** Creates a new replicator to another local database.
         @param db  The local database.

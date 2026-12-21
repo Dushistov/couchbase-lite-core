@@ -189,6 +189,34 @@ typedef struct C4ReplicationCollection {
     void* C4NULLABLE                          callbackContext;  ///< Value to be passed to the callbacks.
 } C4ReplicationCollection;
 
+/**
+    Optional ownership of C4ReplicatorParameters::callbackContext and every C4ReplicationCollection::callbackContext.
+    Socket-factory contexts are not covered.
+    Both hooks must be supplied, or both must be NULL. Hooks must be thread-safe.
+    Hooks execute synchronously on whichever thread performs the retain or release and
+    may run while internal locks are held.
+    They must not re-enter LiteCore or wait for LiteCore work to complete.
+    If releasing the context would invoke destructors that perform such operations, defer that destruction.
+    Hooks must return normally and must not allow exceptions or language-runtime
+    unwinding to cross the C callback boundary.
+
+    LiteCore retains on adoption and releases after the last callback-capable configuration,
+    worker and notification has finished.
+    LiteCore may share the retained ownership among internal objects.
+    Each successful retain is balanced by one release after all such objects have finished using the callback contexts.
+    Creation failure balances any retain it performed; failure before adoption calls neither hook.
+    Stopped is NOT an ownership-release notification. Releasing the replicator's own reference
+    is necessary for final release.
+
+    While retained by LiteCore, the owner must keep the replicator callback context and
+    every collection callback context alive.
+*/
+typedef struct C4ReplicatorContextOwner {
+    void* C4NULLABLE context;
+    void (*C4NULLABLE retain)(void* C4NULLABLE context);
+    void (*C4NULLABLE release)(void* C4NULLABLE context);
+} C4ReplicatorContextOwner;
+
 /** Parameters describing a replication, used when creating a C4Replicator. */
 typedef struct C4ReplicatorParameters {
     C4Slice optionsDictFleece;  ///< Optional Fleece-encoded dictionary of optional parameters.

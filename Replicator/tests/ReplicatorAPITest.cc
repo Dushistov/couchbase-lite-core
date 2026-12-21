@@ -1168,3 +1168,144 @@ TEST_CASE_METHOD(ReplicatorAPITest, "Large 64-bit values in max retry should not
     ReplicatorAPITestRemoteReplicator replicator(db, parameters);
     CHECK(replicator.maxRetryCount() == UINT_MAX);  // 32-bit capped
 }
+
+namespace {
+    struct ContextOwnerProbe {
+        std::atomic<int> retains{0}, releases{0};
+        int collectionContexts[2] = {};
+        C4ReplicatorContextOwner owner() {
+            return {this,
+                    [](void* ctx) { ++static_cast<ContextOwnerProbe*>(ctx)->retains; },
+                    [](void* ctx) { ++static_cast<ContextOwnerProbe*>(ctx)->releases; }};
+        }
+    };
+}
+
+TEST_CASE("Context owner follows copied options and collection contexts", "[Replicator][ContextOwner]") {
+    ContextOwnerProbe probe;
+    C4ReplicationCollection collections[2] = {
+            {{"first"_sl, "scope"_sl}, kC4OneShot, kC4Disabled},
+            {{"second"_sl, "scope"_sl}, kC4Disabled, kC4OneShot}};
+    for ( int i = 0; i < 2; ++i ) {
+        collections[i].callbackContext = &probe.collectionContexts[i];
+        collections[i].pullFilter = [](C4CollectionSpec, C4String, C4String, C4RevisionFlags,
+                                        FLDict, void* context) { ++*static_cast<int*>(context); return true; };
+    }
+    C4ReplicatorParameters params{};
+    params.collections = collections;
+    params.collectionCount = 2;
+    params.callbackContext = &probe;
+    Retained<repl::Options> options = new repl::Options(params, probe.owner());
+    Retained<repl::Options> copy = new repl::Options(*options);
+    CHECK(probe.retains == 1);
+    options = nullptr;
+    CHECK(probe.releases == 0);
+    for ( int i = 0; i < 2; ++i ) {
+        auto context = copy->collectionCallbackContext(i);
+        CHECK(context == &probe.collectionContexts[i]);
+        CHECK(copy->pullFilter(i)(collections[i].collection, {}, {}, {}, nullptr, context));
+        CHECK(probe.collectionContexts[i] == 1);
+    }
+    copy = nullptr;
+    CHECK(probe.releases == 1);
+}
+
+TEST_CASE("Context owner balances options constructor failure", "[Replicator][ContextOwner][!throws]") {
+    ExpectingExceptions x;
+    ContextOwnerProbe probe;
+    C4ReplicationCollection collections[2] = {
+            {kC4DefaultCollectionSpec, kC4OneShot, kC4Disabled},
+            {kC4DefaultCollectionSpec, kC4OneShot, kC4Disabled}};
+    C4ReplicatorParameters params{};
+    params.collections = collections;
+    params.collectionCount = 2;
+    REQUIRE_THROWS(repl::Options(params, probe.owner())); // Duplicate collection after retain.
+    CHECK(probe.retains == 1);
+    CHECK(probe.releases == 1);
+    auto invalidOwner = probe.owner();
+    invalidOwner.release = nullptr;
+    REQUIRE_THROWS(repl::Options(params, invalidOwner));
+    CHECK(probe.retains == 1);
+    CHECK(probe.releases == 1);
+}
+
+TEST_CASE_METHOD(ReplicatorAPITest, "API Context owner creation and failure", "[C][ContextOwner][!throws]") {
+    ExpectingExceptions x;
+    ContextOwnerProbe probe;
+    C4Error err{};
+    repl::C4ReplParamsDefaultCollection params;
+    params.push = kC4OneShot;
+    params.pull = kC4Disabled;
+    C4Address address{kC4Replicator2Scheme, "localhost"_sl, 4984};
+    SECTION("Never started") {
+        auto repl = c4repl_newWithContextOwner(db, address, "db"_sl, params, probe.owner(), {}, &err);
+        REQUIRE(repl);
+        CHECK(probe.retains == 1);
+        c4repl_stop(repl);
+        CHECK(c4repl_getStatus(repl).level == kC4Stopped);
+        CHECK(probe.releases == 0); // Stopped does not release Options.
+        c4repl_free(repl);
+        CHECK(probe.releases == 1);
+    }
+    SECTION("Failure before adoption") {
+        address.scheme = "http"_sl;
+        CHECK(!c4repl_newWithContextOwner(db, address, "db"_sl, params, probe.owner(), {}, &err));
+        CHECK(probe.retains == 0);
+        CHECK(probe.releases == 0);
+    }
+    SECTION("Failure after adoption") {
+        params.push = kC4Disabled;
+        CHECK(!c4repl_newWithContextOwner(db, address, "db"_sl, params, probe.owner(), {}, &err));
+        CHECK(probe.retains == 1);
+        CHECK(probe.releases == 1);
+    }
+}
+
+TEST_CASE_METHOD(ReplicatorAPITest, "Context owner retained through notification return", "[C][ContextOwner]") {
+    // Dropping the configuration's reference during delivery isolates the notification's
+    // own retention. Production also retains Options through workers and the wrapper.
+    struct TestReplicator final : C4ReplicatorImpl {
+        TestReplicator(C4Database* db, C4ReplicatorParameters params, C4ReplicatorContextOwner owner)
+            : C4ReplicatorImpl(db, params, owner) {}
+        using C4ReplicatorImpl::notifyStateChanged;
+        using C4ReplicatorImpl::replicatorDocumentsEnded;
+        using C4ReplicatorImpl::replicatorBlobProgress;
+        static void checkRetention(C4Replicator* repl, void* ctx) {
+            static_cast<TestReplicator*>(repl)->_options = nullptr;
+            CHECK(static_cast<ContextOwnerProbe*>(ctx)->releases == 0);
+        }
+        void createReplicator() override {}
+        alloc_slice URL() const override { return {}; }
+    };
+    struct TestRev : repl::ReplicatedRev {
+        explicit TestRev(void* context) : ReplicatedRev(kC4DefaultCollectionSpec, "doc"_sl, "1-ab"_sl, context) {}
+        repl::Dir dir() const override { return repl::Dir::kPulling; }
+        void trim() override {}
+    };
+    ContextOwnerProbe probe;
+    repl::C4ReplParamsDefaultCollection params;
+    params.push = kC4OneShot;
+    params.pull = kC4Disabled;
+    params.callbackContext = &probe;
+    params.onStatusChanged = [](C4Replicator* repl, C4ReplicatorStatus, void* ctx) {
+        TestReplicator::checkRetention(repl, ctx);
+    };
+    params.onDocumentsEnded = [](C4Replicator* repl, bool, size_t count, const C4DocumentEnded* docs[], void* ctx) {
+        TestReplicator::checkRetention(repl, ctx);
+        REQUIRE(count == 1);
+        CHECK(docs[0]->collectionContext == &static_cast<ContextOwnerProbe*>(ctx)->collectionContexts[0]);
+    };
+    params.onBlobProgress = [](C4Replicator* repl, bool, C4CollectionSpec, C4String, C4String, C4BlobKey,
+                               uint64_t, uint64_t, C4Error, void* ctx) {
+        TestReplicator::checkRetention(repl, ctx);
+    };
+    Retained<TestReplicator> repl = new TestReplicator(db, params, probe.owner());
+    SECTION("Status") { repl->notifyStateChanged(); }
+    SECTION("Documents") {
+        std::vector<Retained<repl::ReplicatedRev>> revs{new TestRev(&probe.collectionContexts[0])};
+        repl->replicatorDocumentsEnded(nullptr, revs);
+    }
+    SECTION("Blob") { repl->replicatorBlobProgress(nullptr, {}); }
+    CHECK(probe.retains == 1);
+    CHECK(probe.releases == 1);
+}
